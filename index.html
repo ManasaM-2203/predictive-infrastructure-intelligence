@@ -8,6 +8,7 @@
 </head>
 <body>
     <div class="container">
+
         <!-- Header -->
         <header class="header">
             <div class="header-content">
@@ -19,8 +20,20 @@
             </div>
         </header>
 
-        <!-- Main Content -->
+        <!-- Dashboard Header -->
+        <header>
+            <h1>Monitoring Dashboard</h1>
+            <div id="header-controls">
+                <span id="monitoring-status">Monitoring Active</span>
+                <label class="theme-toggle">
+                    <input type="checkbox" id="theme-toggle" />
+                    <span class="slider"></span>
+                </label>
+            </div>
+        </header>
+
         <main class="main-content">
+
             <!-- Stats Section -->
             <section class="stats-section">
                 <div class="stat-card">
@@ -52,9 +65,7 @@
                         <button class="filter-btn" data-filter="info">Info</button>
                     </div>
                 </div>
-
                 <div class="event-list" id="event-list">
-                    <!-- Events will be populated here -->
                     <div class="empty-state">
                         <p>Waiting for monitoring data...</p>
                     </div>
@@ -66,18 +77,409 @@
                 <div class="section-header">
                     <h2>Node Health Metrics</h2>
                 </div>
-                <div class="node-grid" id="node-grid">
-                    <!-- Node cards will be populated here -->
-                </div>
+                <div class="node-grid" id="node-grid"></div>
             </section>
+
+            <!-- Active Nodes -->
+            <div id="node-container">
+                <h2>Active Nodes</h2>
+                <div id="node-cards"></div>
+            </div>
+
+            <!-- Spare Nodes -->
+            <div id="spare-node-container">
+                <h2>Spare Nodes</h2>
+                <div id="spare-node-cards"></div>
+            </div>
+
+            <!-- ══════════════════════════════════════════════════════════
+                 OTP MODAL — Admin takeover with spare-node picker
+                 ══════════════════════════════════════════════════════════ -->
+            <div id="otp-modal" class="modal hidden">
+                <div class="modal-content otp-modal-wide">
+                    <span id="close-modal" class="close">&times;</span>
+
+                    <h2>🔐 Admin Authorization Required</h2>
+                    <p id="modal-node-name"></p>
+                    <p class="otp-hint">Enter the OTP to authorize workload migration:</p>
+
+                    <input type="text" id="otp-input"
+                           placeholder="Enter 6-digit OTP"
+                           maxlength="6" />
+
+                    <!-- ── Spare node picker (loaded dynamically by JS) ── -->
+                    <div class="otp-node-picker-section">
+                        <p class="otp-picker-label">
+                            Select which spare node(s) should receive the load:
+                        </p>
+                        <div id="otp-node-picker" class="spare-node-list otp-spare-list">
+                            <!-- Populated by openOtpModal() -->
+                        </div>
+                    </div>
+
+                    <div class="modal-buttons">
+                        <button id="cancel-btn">Cancel</button>
+                        <button id="authorize-btn">Authorize &amp; Migrate</button>
+                    </div>
+                    <p id="otp-error" class="error hidden">Invalid OTP. Please try again.</p>
+                </div>
+            </div>
+
         </main>
 
-        <!-- Footer -->
         <footer class="footer">
-            <p>Predictive Infrastructure Intelligence System - Autonomous Workload Management</p>
+            <p>Predictive Infrastructure Intelligence System — Autonomous Workload Management</p>
         </footer>
     </div>
 
+    <!-- Toast Container -->
+    <div id="toast-container"></div>
+
+    <!-- Status bar (bottom toast) -->
+    <div id="status-bar" class="status-bar"></div>
+
+    <style>
+    /* ── Node cards ──────────────────────────────────────────────────────── */
+    .node-card {
+        position: relative; border: 1px solid #444;
+        background-color: #1e1e1e; color: #fff;
+        padding: 10px; margin: 10px; border-radius: 5px;
+        transition: all 0.3s ease;
+    }
+    .node-card.escalation {
+        border-color: #ff4444; background-color: #2a0000;
+        box-shadow: 0 0 12px rgba(255,60,60,0.4);
+    }
+    .node-card.at-risk { border-color: #ff8800; background-color: #1e1500; }
+
+    /* ── Alert badge ─────────────────────────────────────────────────────── */
+    .alert-badge {
+        background-color: #e53e3e; color: white;
+        border-radius: 12px; padding: 2px 8px;
+        font-size: 11px; font-weight: bold; margin-left: 6px;
+    }
+
+    /* ── Escalation banner ───────────────────────────────────────────────── */
+    .escalation-indicator, .escalation-banner {
+        color: #ff6b6b; font-weight: bold; margin-top: 8px;
+        padding: 6px 8px; background: rgba(255,60,60,0.1);
+        border-radius: 4px; border-left: 3px solid #ff4444;
+    }
+
+    /* ── Admin takeover button ───────────────────────────────────────────── */
+    .admin-takeover-btn {
+        background-color: #c53030; color: white; border: none;
+        padding: 6px 12px; cursor: pointer; border-radius: 4px;
+        margin-top: 8px; font-size: 13px;
+    }
+    .admin-takeover-btn:hover { background-color: #e53e3e; }
+
+    /* ── OTP Modal ───────────────────────────────────────────────────────── */
+    .modal {
+        display: none; position: fixed; z-index: 2000;
+        left: 0; top: 0; width: 100%; height: 100%;
+        background-color: rgba(0,0,0,0.85);
+        justify-content: center; align-items: center;
+    }
+    .modal:not(.hidden) { display: flex; }
+
+    .modal-content {
+        background-color: #1a1a2e; border: 1px solid #444;
+        color: white; padding: 28px; border-radius: 10px;
+        text-align: center; width: 340px;
+        box-shadow: 0 8px 32px rgba(0,0,0,0.6);
+    }
+    /* Wider variant for the node picker */
+    .otp-modal-wide {
+        width: 460px;
+        max-width: 95vw;
+        max-height: 90vh;
+        overflow-y: auto;
+        text-align: left;
+    }
+    .otp-modal-wide h2  { text-align: center; margin-bottom: 8px; font-size: 18px; }
+    .otp-modal-wide #modal-node-name { text-align: center; color: #a0aec0; font-size: 13px; margin-bottom: 4px; }
+    .otp-hint { color: #aaa; font-size: 13px; margin-bottom: 8px; text-align: center; }
+
+    #otp-input {
+        display: block; margin: 0 auto 16px;
+        width: 60%; padding: 10px;
+        background: #2d2d2d; border: 1px solid #555;
+        color: white; border-radius: 5px;
+        font-size: 22px; letter-spacing: 6px; text-align: center;
+    }
+
+    /* ── OTP node picker section ─────────────────────────────────────────── */
+    .otp-node-picker-section {
+        border-top: 1px solid #333;
+        margin-top: 12px;
+        padding-top: 12px;
+    }
+    .otp-picker-label {
+        font-size: 13px; color: #a0aec0; margin-bottom: 10px;
+    }
+    .otp-picker-hint {
+        font-size: 12px; color: #f6ad55;
+        background: rgba(246,173,85,0.1);
+        border: 1px solid rgba(246,173,85,0.3);
+        border-radius: 4px; padding: 6px 10px;
+        margin-bottom: 10px;
+    }
+    .otp-spare-list { max-height: 200px; overflow-y: auto; }
+
+    .otp-spare-row.selected { border-color: #38a169; background: #1c2d1c; }
+
+    .presel-badge {
+        font-size: 10px; background: #744210;
+        color: #fbd38d; border-radius: 4px;
+        padding: 1px 6px; margin-left: 6px; vertical-align: middle;
+    }
+
+    .modal-buttons {
+        margin-top: 16px; display: flex; gap: 10px;
+        justify-content: center;
+    }
+    .modal-buttons button {
+        padding: 8px 18px; border: none; border-radius: 5px;
+        cursor: pointer; font-size: 14px;
+    }
+    #cancel-btn  { background-color: #555; color: white; }
+    #cancel-btn:hover  { background-color: #666; }
+    #authorize-btn { background-color: #c53030; color: white; }
+    #authorize-btn:hover { background-color: #e53e3e; }
+
+    .error { color: #fc8181; margin-top: 10px; font-size: 13px; text-align: center; }
+    .hidden { display: none !important; }
+    .close { float: right; font-size: 20px; cursor: pointer; color: #aaa; line-height: 1; }
+    .close:hover { color: white; }
+
+    /* ── RECTIFY REQUEST BANNER (admin sees friend's request) ────────────── */
+    #rectify-banner-container {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        margin-bottom: 20px;
+    }
+    .rectify-request-banner {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        background: linear-gradient(135deg, #1a2a1a, #1e2e1a);
+        border: 1px solid #48bb78;
+        border-left: 4px solid #48bb78;
+        border-radius: 8px;
+        padding: 14px 16px;
+        box-shadow: 0 2px 12px rgba(72,187,120,0.15);
+        animation: slidein 0.3s ease;
+    }
+    @keyframes slidein {
+        from { opacity: 0; transform: translateY(-8px); }
+        to   { opacity: 1; transform: translateY(0); }
+    }
+    .rectify-banner-icon { font-size: 22px; flex-shrink: 0; }
+    .rectify-banner-body { flex: 1; }
+    .rectify-banner-title {
+        font-size: 13px; font-weight: 700; color: #68d391; margin-bottom: 3px;
+    }
+    .rectify-banner-detail { font-size: 13px; color: #c6f6d5; }
+    .rectify-banner-time   { color: #68d391; font-size: 11px; margin-left: 8px; }
+    .rectify-banner-actions {
+        display: flex; gap: 8px; flex-shrink: 0;
+    }
+    .rectify-approve-btn {
+        background: #276749; color: #f0fff4;
+        border: none; border-radius: 5px;
+        padding: 7px 12px; cursor: pointer; font-size: 12px; font-weight: 600;
+    }
+    .rectify-approve-btn:hover { background: #38a169; }
+    .rectify-override-btn {
+        background: #2d3748; color: #cbd5e0;
+        border: none; border-radius: 5px;
+        padding: 7px 12px; cursor: pointer; font-size: 12px;
+    }
+    .rectify-override-btn:hover { background: #4a5568; }
+    .rectify-dismiss-btn {
+        background: none; border: none;
+        color: #718096; cursor: pointer; font-size: 16px; padding: 4px 6px;
+    }
+    .rectify-dismiss-btn:hover { color: #a0aec0; }
+
+    /* ── ALERT TOAST ─────────────────────────────────────────────────────── */
+    #toast-container {
+        position: fixed; top: 20px; right: 20px;
+        z-index: 3000; display: flex; flex-direction: column;
+        gap: 12px; max-width: 340px;
+    }
+    .alert-toast {
+        background: #1a1a2e; border: 1px solid #e53e3e;
+        border-left: 4px solid #e53e3e; border-radius: 8px;
+        padding: 14px; box-shadow: 0 4px 24px rgba(0,0,0,0.6);
+        opacity: 0; transform: translateX(30px);
+        transition: opacity 0.25s ease, transform 0.25s ease; min-width: 300px;
+    }
+    .alert-toast.toast-visible { opacity: 1; transform: translateX(0); }
+    .toast-header { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+    .toast-icon   { font-size: 18px; }
+    .toast-node-name { flex: 1; font-weight: bold; font-size: 15px; color: #fff; }
+    .toast-close {
+        background: none; border: none; color: #888;
+        cursor: pointer; font-size: 14px; padding: 0 4px;
+    }
+    .toast-close:hover { color: #fff; }
+    .toast-body { margin-bottom: 10px; }
+    .toast-metric { display: flex; justify-content: space-between; font-size: 13px; color: #ccc; margin-bottom: 4px; }
+    .toast-value  { font-weight: bold; color: #fff; }
+    .toast-value.critical { color: #fc8181; }
+    .toast-crash  { font-size: 12px; color: #f6ad55; margin-top: 6px; }
+    .toast-explanation { font-size: 12px; color: #a0aec0; margin-top: 6px; line-height: 1.4; }
+    .toast-ignore-track { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+    .ignore-label { font-size: 12px; color: #aaa; }
+    .ignore-dots  { display: flex; gap: 6px; }
+    .ignore-dot   { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #888; background: transparent; transition: background 0.2s; }
+    .ignore-dot.filled { background: #e53e3e; border-color: #e53e3e; }
+    .toast-actions { display: flex; gap: 8px; margin-top: 8px; }
+    .toast-btn {
+        flex: 1; padding: 7px 10px; border: none; border-radius: 5px;
+        cursor: pointer; font-size: 13px; font-weight: 600; transition: background 0.15s;
+    }
+    .ignore-btn       { background: #2d3748; color: #cbd5e0; }
+    .ignore-btn:hover { background: #4a5568; }
+    .rectify-btn       { background: #276749; color: #c6f6d5; }
+    .rectify-btn:hover { background: #38a169; color: #fff; }
+    .admin-otp-btn       { background: #c53030; color: white; }
+    .admin-otp-btn:hover { background: #e53e3e; }
+    .toast-escalated {
+        background: rgba(229,62,62,0.12); border: 1px solid #e53e3e;
+        border-radius: 5px; padding: 8px 10px;
+        font-size: 12px; color: #fc8181; margin-bottom: 8px;
+    }
+
+    /* ── Rectify modal ───────────────────────────────────────────────────── */
+    .modal-overlay {
+        position: fixed; z-index: 2500; inset: 0;
+        background: rgba(0,0,0,0.85);
+        display: flex; justify-content: center; align-items: center;
+    }
+    .modal-box {
+        background: #1a1a2e; border: 1px solid #444;
+        border-radius: 10px; width: 420px; max-width: 95vw;
+        box-shadow: 0 8px 40px rgba(0,0,0,0.7); overflow: hidden;
+    }
+    .modal-header {
+        display: flex; align-items: center; justify-content: space-between;
+        padding: 16px 20px; background: #16213e; border-bottom: 1px solid #333;
+    }
+    .modal-header h2 { font-size: 17px; color: #fff; margin: 0; }
+    .modal-close-btn { background: none; border: none; color: #888; cursor: pointer; font-size: 18px; }
+    .modal-close-btn:hover { color: #fff; }
+    .modal-body  { padding: 20px; }
+    .rectify-source { font-size: 14px; color: #e2e8f0; margin-bottom: 6px; }
+    .rectify-hint   { font-size: 13px; color: #a0aec0; margin-bottom: 14px; }
+
+    /* ── Spare node list (shared by rectify modal + OTP picker) ──────────── */
+    .spare-node-list {
+        display: flex; flex-direction: column; gap: 8px;
+        margin-bottom: 16px; max-height: 280px; overflow-y: auto;
+    }
+    .spare-row {
+        border: 1px solid #333; border-radius: 6px;
+        padding: 10px 12px; cursor: pointer;
+        transition: border-color 0.15s, background 0.15s;
+    }
+    .spare-row:hover    { background: #2d2d2d; border-color: #555; }
+    .spare-row.selected { border-color: #38a169; background: #1c2d1c; }
+    .spare-select-label { display: flex; align-items: flex-start; gap: 12px; cursor: pointer; }
+    .spare-checkbox     { margin-top: 3px; width: 16px; height: 16px; cursor: pointer; }
+    .spare-info  { flex: 1; }
+    .spare-name  { font-weight: 600; color: #fff; font-size: 14px; }
+    .spare-metrics { display: flex; gap: 12px; font-size: 12px; color: #a0aec0; margin-top: 4px; }
+    .spare-cpu.good   { color: #68d391; }
+    .spare-cpu.medium { color: #f6ad55; }
+    .spare-cpu.warn   { color: #fc8181; }
+    .spare-cpu-bar  { height: 4px; background: #2d3748; border-radius: 2px; margin-top: 6px; overflow: hidden; }
+    .spare-cpu-fill { height: 100%; border-radius: 2px; transition: width 0.3s; }
+    .spare-cpu-fill.good   { background: #38a169; }
+    .spare-cpu-fill.medium { background: #d69e2e; }
+    .spare-cpu-fill.warn   { background: #e53e3e; }
+    .loading-spares, .no-spares { color: #718096; font-size: 14px; text-align: center; padding: 20px; }
+
+    .rectify-actions { display: flex; justify-content: flex-end; gap: 10px; padding-top: 10px; border-top: 1px solid #333; }
+    .modal-btn { padding: 9px 20px; border: none; border-radius: 6px; cursor: pointer; font-size: 14px; font-weight: 600; }
+    .modal-btn.cancel      { background: #2d3748; color: #cbd5e0; }
+    .modal-btn.cancel:hover { background: #4a5568; }
+    .modal-btn.confirm      { background: #2f855a; color: #f0fff4; }
+    .modal-btn.confirm:hover{ background: #38a169; }
+    .modal-btn:disabled     { opacity: 0.4; cursor: not-allowed; }
+
+    /* ── Status bar ──────────────────────────────────────────────────────── */
+    .status-bar {
+        position: fixed; bottom: 24px; left: 50%;
+        transform: translateX(-50%) translateY(60px);
+        background: #276749; color: #f0fff4;
+        padding: 10px 24px; border-radius: 24px;
+        font-size: 14px; font-weight: 600; opacity: 0;
+        transition: opacity 0.3s ease, transform 0.3s ease;
+        z-index: 4000; white-space: nowrap; box-shadow: 0 4px 16px rgba(0,0,0,0.4);
+    }
+    .status-bar.error   { background: #c53030; color: #fff5f5; }
+    .status-bar.visible { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    /* ── Theme toggle ────────────────────────────────────────────────────── */
+    .theme-toggle { position: relative; display: inline-block; width: 50px; height: 24px; margin-left: 20px; }
+    .theme-toggle input { opacity: 0; width: 0; height: 0; }
+    .slider { position: absolute; cursor: pointer; inset: 0; background-color: #444; transition: 0.4s; border-radius: 24px; }
+    .slider:before { position: absolute; content: ""; height: 18px; width: 18px; left: 3px; bottom: 3px; background-color: white; transition: 0.4s; border-radius: 50%; }
+    input:checked + .slider { background-color: #2196f3; }
+    input:checked + .slider:before { transform: translateX(26px); }
+
+    /* ── Light mode ──────────────────────────────────────────────────────── */
+    body.light-mode { background-color: #f5f5f5; color: #333; }
+    body.light-mode .node-card { background-color: #fff; color: #000; border-color: #ddd; }
+    body.light-mode .node-card.escalation { background-color: #ffe6e6; border-color: #ff4d4d; }
+    body.light-mode .modal-content, body.light-mode .modal-box { background-color: #fff; color: #000; }
+    body.light-mode .alert-toast { background: #fff; border-color: #e53e3e; box-shadow: 0 4px 24px rgba(0,0,0,0.15); }
+    body.light-mode .toast-node-name, body.light-mode .toast-value { color: #1a202c; }
+    body.light-mode .spare-row { border-color: #e2e8f0; }
+    body.light-mode .spare-row:hover { background: #f7fafc; }
+    body.light-mode .spare-row.selected { background: #f0fff4; border-color: #38a169; }
+    body.light-mode .spare-name { color: #1a202c; }
+    body.light-mode .rectify-request-banner {
+        background: linear-gradient(135deg, #f0fff4, #e6fffa);
+        border-color: #38a169;
+    }
+    body.light-mode .rectify-banner-title { color: #276749; }
+    body.light-mode .rectify-banner-detail { color: #2d3748; }
+
+    /* ── Spare node section ──────────────────────────────────────────────── */
+    #spare-node-container { margin-top: 20px; }
+    .spare-node-card {
+        position: relative; border: 1px solid #666;
+        background-color: #2e2e2e; color: #aaa;
+        padding: 10px; margin: 10px; border-radius: 5px;
+        font-size: 14px; transition: all 0.3s ease;
+    }
+    .spare-node-card h3 { color: #ccc; }
+    .spare-node-card p  { margin: 5px 0; }
+    body.light-mode .spare-node-card { background-color: #f0f0f0; color: #666; border-color: #ccc; }
+
+    .risk-score { font-size: 18px; font-weight: bold; margin-top: 10px; color: #ffcc00; }
+    </style>
+
+    <style>
+    .predict-btn {
+        background: linear-gradient(135deg, #1e3a5f, #1e2d5a) !important;
+        color: #60a5fa !important;
+        border: 1px solid #2563eb !important;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        transition: all 0.15s !important;
+    }
+    .predict-btn:hover {
+        background: linear-gradient(135deg, #2563eb, #1d4ed8) !important;
+        color: #fff !important;
+        box-shadow: 0 0 12px rgba(37,99,235,0.4);
+    }
+    </style>
     <script src="script.js"></script>
 </body>
 </html>
